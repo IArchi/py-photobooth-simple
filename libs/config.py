@@ -42,6 +42,12 @@ class Config:
     def get_share(self):
         return self._get_boolean(('Global',), 'SHARE', fallback=True)
 
+    def get_gallery_api_url(self):
+        return self._get_string(('Gallery',), 'API_URL').strip()
+
+    def get_gallery_api_key(self):
+        return self._get_string(('Gallery',), 'API_KEY').strip()
+
     def get_ringled(self):
         return self._get_boolean(('Global',), 'RINGLED', fallback=False)
 

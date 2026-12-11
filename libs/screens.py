@@ -1,6 +1,7 @@
 import threading
 import time
 import io
+import os
 from xml.sax.saxutils import escape as xml_escape
 import cv2
 import numpy as np
@@ -380,8 +381,6 @@ class StartScreen(BackgroundScreen):
         else:
             self.app.clear_pending_photo_error()
             self.app.purge_tmp()
-            if self.app.SHARE:
-                QRCodePopup.preload_async()
 
     def on_exit(self, kwargs={}):
         Logger.info('StartScreen: on_exit().')
@@ -2503,6 +2502,7 @@ class ReviewScreen(ColorScreen):
         Logger.info('ReviewScreen: on_entry().')
         self._current_format = kwargs.get('format') if 'format' in kwargs else 0
         self._save_started = kwargs.get('saved', False)
+        self._share_session = self.app.last_saved_session_directory if self._save_started else None
         single_photo = self.app.get_shots_to_take(self._current_format) == 1
         if single_photo:
             if self.btn_retake.parent is None:
@@ -2516,8 +2516,6 @@ class ReviewScreen(ColorScreen):
         self._load_preview_async(FileUtils.get_small_path(self.app.get_collage()))
         if not single_photo:
             self._save_collage()
-        if self.app.SHARE:
-            QRCodePopup.preload_async()
 
     def _save_collage(self):
         if not self._save_started:
@@ -2602,8 +2600,19 @@ class ReviewScreen(ColorScreen):
         self._save_collage()
         if hasattr(self, 'qr_popup') and self.qr_popup.parent:
             return
-        self.qr_popup = QRCodePopup(on_dismiss=self._dismiss_qr_popup)
+        self.qr_popup = QRCodePopup(on_dismiss=self._dismiss_qr_popup,
+                                    photo_url_provider=self._get_share_photo_url)
         self.layout.add_widget(self.qr_popup)
+
+    def _get_share_photo_url(self):
+        uploader = getattr(self.app, 'gallery_upload', None)
+        if not uploader or self.app.has_pending_photo_tasks() or self.app.get_pending_photo_error():
+            return None
+        if self._share_session is None:
+            self._share_session = self.app.last_saved_session_directory
+        if self._share_session:
+            return uploader.photo_url(os.path.join(self._share_session, 'collage.jpg'))
+        return None
 
     def _dismiss_print_popup(self):
         if hasattr(self, 'print_popup') and self.print_popup.parent:
@@ -2822,54 +2831,8 @@ class CopyingScreen(ColorScreen):
 class QRCodePopup(FloatLayout):
     """Popup overlay to show QR code."""
     
-    # Class-level cache for QR code texture (shared across all instances)
-    _qr_texture_cache = None
-    _qr_png_cache = None
-    _qr_generating = False
-
     @classmethod
-    def preload(cls):
-        """Build the QR texture on the UI thread if async preload did not finish yet."""
-        if cls._qr_texture_cache is not None:
-            return
-
-        if cls._qr_png_cache is not None:
-            started_at = time.monotonic()
-            cls._cache_texture_from_png(cls._qr_png_cache)
-            Logger.info('QRCodePopup: QR texture cached in %.2fs', time.monotonic() - started_at)
-            return
-
-        cls.preload_async()
-
-    @classmethod
-    def preload_async(cls):
-        """Generate QR PNG in a worker, then create the Kivy texture on the UI thread."""
-        if cls._qr_texture_cache is not None or cls._qr_generating:
-            return
-
-        cls._qr_generating = True
-
-        def generate_png():
-            started_at = time.monotonic()
-            try:
-                png = cls._build_qr_png()
-            except Exception as exc:
-                cls._qr_generating = False
-                Logger.error('QRCodePopup: QR async generation failed: %s', exc)
-                return
-
-            def cache_on_main(dt):
-                cls._qr_png_cache = png
-                cls._cache_texture_from_png(png)
-                cls._qr_generating = False
-                Logger.info('QRCodePopup: QR code generated and cached in %.2fs', time.monotonic() - started_at)
-
-            Clock.schedule_once(cache_on_main, 0)
-
-        threading.Thread(target=generate_png, name='photobooth-qr-preload', daemon=True).start()
-
-    @classmethod
-    def _build_qr_png(cls):
+    def _build_qr_png(cls, data=None):
         import qrcode
 
         wifi_qr_data = "WIFI:T:nopass;S:PhotoBooth;P:;H:false;;"
@@ -2880,7 +2843,7 @@ class QRCodePopup(FloatLayout):
             box_size=10,
             border=4,
         )
-        qr.add_data(wifi_qr_data)
+        qr.add_data(data or wifi_qr_data)
         qr.make(fit=True)
 
         img = qr.make_image(fill_color="black", back_color="white")
@@ -2888,17 +2851,15 @@ class QRCodePopup(FloatLayout):
         img.save(buf, format='PNG')
         return buf.getvalue()
 
-    @classmethod
-    def _cache_texture_from_png(cls, png):
-        buf = io.BytesIO(png)
-        core_image = CoreImage(buf, ext='png')
-        cls._qr_texture_cache = core_image.texture
-    
-    def __init__(self, on_dismiss=None, **kwargs):
+    def __init__(self, on_dismiss=None, photo_url_provider=None, **kwargs):
         super(QRCodePopup, self).__init__(**kwargs)
         self.on_dismiss = on_dismiss
         self._close_scheduled = False
         self._translator = self._resolve_translator(on_dismiss)
+        self._photo_url_provider = photo_url_provider
+        self._photo_url = None
+        self._qr_payload = None
+        self._poll_event = None
         
         # Semi-transparent overlay
         with self.canvas.before:
@@ -2940,7 +2901,7 @@ class QRCodePopup(FloatLayout):
         )
         self.card.add_widget(self.qr_image)
 
-        hint_label = ResizeLabel(
+        self.hint_label = ResizeLabel(
             text=self._t('qr.hint', 'Go to http://192.168.4.1'),
             size_hint=(1, 0.08),
             wh_fraction=0.022,
@@ -2949,7 +2910,7 @@ class QRCodePopup(FloatLayout):
             halign='center',
             valign='middle',
         )
-        self.card.add_widget(hint_label)
+        self.card.add_widget(self.hint_label)
 
         btn_close = make_icon_button(
             ICON_CANCEL,
@@ -2989,11 +2950,41 @@ class QRCodePopup(FloatLayout):
         self.card_rect.size = instance.size
     
     def _generate_qr_code(self):
-        """Generate WiFi QR code with caching for better performance."""
-        QRCodePopup.preload()
-        if QRCodePopup._qr_texture_cache is not None:
-            self.qr_image.texture = QRCodePopup._qr_texture_cache
-            Logger.info('QRCodePopup: Using cached QR code')
+        """Keep the local fallback until initialization yields a shareable remote URL."""
+        url = self._photo_url_provider() if self._photo_url_provider else None
+        if url:
+            self._photo_url = url
+        payload = self._photo_url or 'WIFI:T:nopass;S:PhotoBooth;P:;H:false;;'
+        if payload == self._qr_payload:
+            return
+        self._qr_payload = payload
+
+        def generate():
+            try:
+                png = self._build_qr_png(payload)
+            except Exception as exc:
+                Logger.error('QRCodePopup: QR generation failed: %s', exc)
+                return
+
+            def apply(dt):
+                if self._qr_payload != payload:
+                    return
+                self.qr_image.texture = CoreImage(io.BytesIO(png), ext='png').texture
+                if self._photo_url:
+                    self.hint_label.text = self._t(
+                        'qr.remote_hint', 'Your photo online, available after transfer. Keep this secret link.',
+                    )
+
+            Clock.schedule_once(apply, 0)
+
+        threading.Thread(target=generate, name='photobooth-share-qr', daemon=True).start()
+
+    def on_parent(self, instance, parent):
+        if self._poll_event is not None:
+            self._poll_event.cancel()
+            self._poll_event = None
+        if parent is not None and self._photo_url_provider:
+            self._poll_event = Clock.schedule_interval(lambda dt: self._generate_qr_code(), 0.25)
 
     def _resolve_translator(self, on_dismiss):
         owner = getattr(on_dismiss, '__self__', None)

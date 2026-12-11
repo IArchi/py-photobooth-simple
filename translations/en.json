@@ -41,6 +41,7 @@
   "copying.incompatible": "USB drive incompatible or read-only.\nUse a FAT32 or exFAT drive.",
   "qr.scan": "SCAN ME",
   "qr.hint": "Go to http://192.168.4.1",
+  "qr.remote_hint": "Your photo is now available online.",
   "storage.full": "Photo storage is full. Please call an operator.",
   "web.port_error": "Web server cannot be bound to port {port}.",
   "camera.recovery_failed": "Camera recovery failed. Please call an operator.",

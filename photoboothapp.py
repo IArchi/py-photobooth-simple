@@ -40,6 +40,7 @@ LabelBase.register(
 from libs.config import Config
 from libs.device_utils import DeviceUtils, PrinterStatusError
 from libs.file_utils import FileUtils
+from libs.gallery_upload import GalleryUpload
 from libs.i18n import I18n
 from libs.screens import ScreenMgr
 from libs.ringled import RingLed
@@ -161,6 +162,16 @@ class PhotoboothApp(App):
             max_prints=self.MAX_PRINTS,
         )
 
+        self.gallery_upload = None
+        if config.get_gallery_api_url():
+            try:
+                self.gallery_upload = GalleryUpload(
+                    self.save_directory, config.get_gallery_api_url(), config.get_gallery_api_key(),
+                )
+                self.gallery_upload.start()
+            except (ValueError, OSError) as exc:
+                Logger.error('PhotoboothApp: remote gallery unavailable: %s', exc)
+
         # Start USB transfer
         if self.USB_EXPORT:
             self.usb_transfer = UsbTransfer(
@@ -218,6 +229,8 @@ class PhotoboothApp(App):
 
     def on_stop(self):
         self._log_runtime_snapshot('shutdown')
+        if getattr(self, 'gallery_upload', None):
+            self.gallery_upload.stop()
         if self.ringled:
             self.ringled.clear()
         if getattr(self, 'web_server', None):
@@ -709,6 +722,10 @@ class PhotoboothApp(App):
 
         if moved_files:
             self.last_saved_session_directory = destination
+            if self.gallery_upload:
+                collage = os.path.join(destination, 'collage.jpg')
+                if os.path.isfile(collage):
+                    self.gallery_upload.enqueue(collage)
         self._log_disk_space('after_save')
         session_id = os.path.basename(destination)
         for _ in range(moved_files):

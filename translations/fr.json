@@ -41,6 +41,7 @@
   "copying.incompatible": "Clé USB incompatible ou en lecture seule.\nUtilisez une clé en FAT32 ou exFAT.",
   "qr.scan": "SCANNEZ-MOI",
   "qr.hint": "Allez sur http://192.168.4.1",
+  "qr.remote_hint": "Votre photo est disponible en ligne.",
   "storage.full": "Le stockage photo est plein. Veuillez appeler un opérateur.",
   "web.port_error": "Le serveur web ne peut pas utiliser le port {port}.",
   "camera.recovery_failed": "La récupération de l'appareil photo a échoué. Veuillez appeler un opérateur.",

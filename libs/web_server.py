@@ -106,6 +106,14 @@ class WebServer:
             ),
         },
         {
+            'title': 'Online gallery',
+            'description': 'Automatic resumable uploads. Restart the booth after changing these settings. Clear the URL to disable uploads.',
+            'fields': (
+                {'section': 'Gallery', 'option': 'API_URL', 'label': 'Gallery API HTTPS URL', 'control': 'text', 'placeholder': 'https://photos.example.com/api/photobooth.php'},
+                {'section': 'Gallery', 'option': 'API_KEY', 'label': 'Gallery API key', 'control': 'password', 'placeholder': 'Leave blank to keep current key', 'help': 'Bearer key for this gallery. Never included in the QR code.'},
+            ),
+        },
+        {
             'title': 'Logs',
             'description': 'Log retention settings.',
             'fields': (
@@ -561,7 +569,7 @@ class WebServer:
         if control == 'checkbox':
             return value.lower() in ('1', 'true', 'yes', 'on')
 
-        if field_spec['option'] == 'ADMIN_PASSWORD':
+        if field_spec['control'] == 'password':
             return ''
 
         if field_spec.get('number_type') == 'optional_int' and value.upper() == 'NONE':
@@ -691,7 +699,7 @@ class WebServer:
         option = field_spec['option']
         number_type = field_spec.get('number_type')
 
-        if option == 'ADMIN_PASSWORD':
+        if control == 'password':
             return current_value if value == '' else value
 
         if option == 'TEXT_COLOR':
